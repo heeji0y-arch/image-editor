@@ -158,6 +158,12 @@
     font: inherit;
   }
   .resize select { width: auto; max-width: 100%; cursor: pointer; }
+  /* 자르기 칸. 고르는 목록 위에 가로, 세로 칸을 얹고 오른쪽 화살표만 남긴다 */
+  .crop-size { position: relative; flex: none; width: 262px; max-width: 100%; }
+  .resize .crop-size select { display: block; width: 100%; }
+  .crop-fields { position: absolute; inset: 2px 32px 2px 2px; display: flex; align-items: center; padding-left: 8px; border-radius: 14px 0 0 14px; background: #fff; }
+  .resize .crop-fields input { flex: 1; width: 0; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 8px; background: none; text-align: center; }
+  .crop-fields input:focus-visible { outline-width: 2px; outline-offset: -3px; }
   #cropNote { color: var(--ink-soft); font-size: 14px; }
   .height { margin-left: 14px; color: var(--ink-soft); }
   .types { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -401,8 +407,15 @@
       </div>
       <div class="row" id="presets"></div>
       <div class="row">
-        <label for="crop">자르기</label>
-        <select id="crop"><option value="">안 함</option></select>
+        <label for="cropWidth">자르기</label>
+        <div class="crop-size">
+          <select id="crop" autocomplete="off" aria-label="준비된 자르기 크기"><option value="">안 함</option></select>
+          <div class="crop-fields">
+            <input id="cropWidth" type="text" inputmode="numeric" autocomplete="off" placeholder="가로" aria-label="자르기 가로">
+            <span aria-hidden="true">×</span>
+            <input id="cropHeight" type="text" inputmode="numeric" autocomplete="off" placeholder="세로" aria-label="자르기 세로">
+          </div>
+        </div>
         <span id="cropNote" role="status"></span>
       </div>
       <div class="row">
@@ -690,7 +703,7 @@
     notifyWhite(added);
   }
 
-  // 목록을 비우고 처음 화면으로 돌아간다. 설정은 그대로 둔다
+  // 목록을 비우고 처음 화면으로 돌아간다. 자르기만 "안 함"으로 되돌리고 다른 설정은 그대로 둔다
   function clearList() {
     for (const item of items) {
       dropResult(item);
@@ -704,7 +717,30 @@
     $("editor").hidden = true;
     showError("");
     showResizeError("");
+    $("crop").value = "";
+    changeCrop();
     updateType();
+  }
+
+  // 체크한 이미지만 목록에서 뺀다. 체크한 것이 없거나 모두 체크했으면 목록을 통째로 비운다
+  function clearChecked() {
+    const rest = items.filter((item) => !item.checked);
+    if (!rest.length || rest.length === items.length) return clearList();
+    // 보고 있던 이미지를 빼면 그다음 이미지를, 없으면 마지막 이미지를 보여 준다
+    const next = items.slice(items.indexOf(selected)).find((item) => !item.checked) || rest[rest.length - 1];
+    for (const item of items) {
+      if (!item.checked) continue;
+      dropResult(item);
+      URL.revokeObjectURL(item.url);
+      item.row.line.remove();
+    }
+    items = rest;
+    if (next !== selected) select(next);
+    showError("");
+    updateHeight();
+    updateType();
+    updateSummary();
+    updateChecks();
   }
 
   // ---- 목록 ----
@@ -765,27 +801,29 @@
     }
     status.textContent = text;
     download.disabled = !result;
-    // 받을 결과가 있을 때만 체크할 수 있다. 실패하면 체크를 푼다
-    if (item.status === "fail") item.checked = false;
     check.checked = item.checked;
-    check.disabled = !result;
   }
 
-  // 다운로드하려고 체크한 이미지들
+  // 체크한 이미지 중 다운로드할 결과가 있는 것들
   function checkedItems() {
     return items.filter((item) => item.checked && item.result);
   }
 
   // 체크한 장수를 버튼에 보여 주고 "모두" 체크칸을 맞춘다
+  // 다운로드는 결과가 있는 것만, 비우기는 체크한 것을 모두 센다
   function updateChecks() {
     const ready = items.filter((item) => item.result).length;
     const count = checkedItems().length;
+    const checked = items.filter((item) => item.checked).length;
+    const some = checked > 0 && checked < items.length;
     $("downloadChecked").textContent = `선택한 ${count}장 다운로드`;
     $("downloadChecked").disabled = busy || !count;
-    $("downloadZip").disabled = busy || !ready;
-    $("checkAll").disabled = busy || !ready;
-    $("checkAll").checked = ready > 0 && count === ready;
-    $("checkAll").indeterminate = count > 0 && count < ready;
+    // 결과가 없는 것만 체크했으면 체크하지 않은 것까지 담기지 않게 ZIP도 막는다
+    $("downloadZip").disabled = busy || !ready || (checked > 0 && !count);
+    $("clear").textContent = some ? `선택한 ${checked}장 비우기` : "목록 비우기";
+    $("checkAll").disabled = busy;
+    $("checkAll").checked = checked > 0 && checked === items.length;
+    $("checkAll").indeterminate = some;
   }
 
   // 체크한 이미지들을 한 장씩 차례대로 저장한다
@@ -859,9 +897,19 @@
     return Math.floor(Number((width * item.height / item.width).toFixed(6)));
   }
 
-  // 고른 자르기 크기. "안 함"이면 null
+  // 자르기 칸에 넣은 크기. 비어 있거나 쓸 수 없는 값이면 null
   function chosenCrop() {
-    return RULES.crop.sizes[$("crop").value] || null;
+    const [width, height] = [$("cropWidth"), $("cropHeight")].map((input) => {
+      const text = input.value.trim();
+      const size = /^\d+$/.test(text) ? Number(text) : 0;
+      return size >= RULES.crop.minSize && size <= RULES.crop.maxSize ? size : 0;
+    });
+    return width && height ? { width, height } : null;
+  }
+
+  // 자르기 칸에 무언가 적었지만 아직 자를 수 없는 값인지
+  function cropUnfinished() {
+    return !chosenCrop() && Boolean($("cropWidth").value.trim() || $("cropHeight").value.trim());
   }
 
   // 원본에서 남길 영역(픽셀). 고른 비율로 원본에서 가장 크게 남긴다. 자르지 않으면 원본 전체
@@ -891,7 +939,7 @@
     const on = Boolean(chosenCrop() && selected);
     $("cropStage").hidden = !on;
     $("cropHint").hidden = true;
-    $("cropNote").textContent = "";
+    $("cropNote").textContent = cropUnfinished() ? "가로, 세로를 모두 넣어 주세요" : "안 함";
     if (!on) return;
     const { x, y, width, height } = cropArea(selected);
     const percent = (value, total) => `${value / total * 100}%`;
@@ -1044,6 +1092,10 @@
       return showResizeError(
         `가로는 ${resizeRule.minWidth}부터 ${resizeRule.maxWidth}까지, 소수점 없는 숫자로 입력해 주세요.`);
     }
+    if (cropUnfinished()) {
+      return showResizeError(
+        `자르기는 가로와 세로를 모두 ${RULES.crop.minSize}부터 ${RULES.crop.maxSize}까지, 소수점 없는 숫자로 입력해 주세요.`);
+    }
     showResizeError("");
     const setStatus = (item, status, reason = "") => {
       item.status = status;
@@ -1069,6 +1121,7 @@
         item.result = await makeResult(item);
         setStatus(item, "done");
       } catch (error) {
+        item.checked = false; // 실패하면 체크를 푼다
         setStatus(item, "fail", error.message);
       }
     }
@@ -1452,8 +1505,24 @@
   RULES.crop.sizes.forEach((size, index) => {
     $("crop").append(new Option(`${size.name} ${size.width}×${size.height}`, index));
   });
-  let cropWidth = ""; // 자르기를 골라서 넣은 가로
-  $("crop").addEventListener("change", () => {
+  let cropWidth = ""; // 자르기 때문에 넣은 가로
+  // 목록에서 고른 크기를 자르기 칸에 넣는다. "안 함"이면 비운다
+  function changeCrop() {
+    const size = RULES.crop.sizes[$("crop").value];
+    $("cropWidth").value = size ? size.width : "";
+    $("cropHeight").value = size ? size.height : "";
+    useCrop();
+  }
+  // 직접 넣은 크기와 같은 것이 목록에 있으면 목록에도 표시한다
+  function typeCrop() {
+    const crop = chosenCrop();
+    const index = RULES.crop.sizes.findIndex((size) =>
+      crop && size.width === crop.width && size.height === crop.height);
+    $("crop").value = crop || cropUnfinished() ? String(index) : "";
+    useCrop();
+  }
+  // 자르기 칸의 값을 화면에 반영한다
+  function useCrop() {
     const crop = chosenCrop();
     // "안 함"으로 돌아가면 자르기가 넣은 가로만 지우고, 직접 바꾼 값은 둔다
     if (crop) $("width").value = cropWidth = String(crop.width);
@@ -1461,7 +1530,10 @@
     showResizeError("");
     updateHeight();
     updateCrop();
-  });
+  }
+  $("crop").addEventListener("change", changeCrop);
+  $("cropWidth").addEventListener("input", typeCrop);
+  $("cropHeight").addEventListener("input", typeCrop);
   new ResizeObserver(placeCropStage).observe($("preview"));
   $("preview").addEventListener("load", placeCropStage);
 
@@ -1524,11 +1596,11 @@
     if (!busy) applyAll();
   });
 
-  $("clear").addEventListener("click", clearList);
+  $("clear").addEventListener("click", clearChecked);
 
   $("checkAll").addEventListener("change", () => {
     for (const item of items) {
-      if (item.result) item.checked = $("checkAll").checked;
+      item.checked = $("checkAll").checked;
       updateRow(item);
     }
     updateChecks();

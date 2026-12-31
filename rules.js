@@ -38,13 +38,16 @@ const RULES = {
     noTransparencyTypes: ["image/jpeg"]
   },
   crop: {
-    // 자를 수 있는 크기 (가로, 세로 픽셀). 이 비율로 자르고, 고르면 가로 칸에도 이 가로가 들어간다
+    // 목록에서 고를 수 있는 크기 (가로, 세로 픽셀). 이 비율로 자르고, 고르면 가로 칸에도 이 가로가 들어간다
     sizes: [
       { name: "PC 배너", width: 1920, height: 400 },
       { name: "모바일 배너", width: 750, height: 600 },
       { name: "인스타 피드", width: 1080, height: 1350 },
       { name: "스마트스토어 썸네일", width: 1000, height: 1000 }
-    ]
+    ],
+    // 직접 넣을 수 있는 자르기 가로, 세로 (px)
+    minSize: 1,
+    maxSize: 5000
   },
   download: {
     // 여러 장을 차례대로 저장할 때 파일 사이에 쉬는 시간(1000 = 1초). 너무 짧으면 빠지는 파일이 생길 수 있다
